@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WeatherCore — Live Analytics Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Clash+Display:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #070d1a;
+    --panel: #0b1422;
+    --card: #0f1c30;
+    --border: rgba(64,180,255,0.12);
+    --accent: #40b4ff;
+    --green: #2dd4a0;
+    --amber: #f59e0b;
+    --red: #f43f5e;
+    --purple: #a78bfa;
+    --text: #cdd9eb;
+    --muted: #4e6380;
+    --mono: 'DM Mono', monospace;
+    --display: 'Clash Display', sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: var(--mono); font-size: 13px;
+    min-height: 100vh;
+  }
+  /* subtle rain pattern */
+  body::after {
+    content: ''; position: fixed; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(
+      90deg, transparent, transparent 120px,
+      rgba(64,180,255,0.015) 120px, rgba(64,180,255,0.015) 121px
+    );
+  }
+
+  /* HEADER */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 24px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .logo { font-family: var(--display); font-size: 1.1rem; font-weight: 700; color: #fff; letter-spacing: -0.01em; }
+  .logo em { color: var(--accent); font-style: normal; }
+  .header-right { display: flex; align-items: center; gap: 16px; }
+  .live-badge {
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(45,212,160,0.1); border: 1px solid rgba(45,212,160,0.3);
+    color: var(--green); padding: 4px 10px; border-radius: 100px;
+    font-size: 0.65rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em;
+  }
+  .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: blink 1s infinite; }
+  @keyframes blink { 0%,100%{opacity:1}50%{opacity:0.2} }
+  .last-update { color: var(--muted); font-size: 0.65rem; }
+
+  /* CITY SELECTOR */
+  .city-bar {
+    display: flex; gap: 4px; padding: 10px 24px;
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .city-btn {
+    padding: 5px 14px; border-radius: 6px; cursor: pointer;
+    font-family: var(--mono); font-size: 0.7rem; font-weight: 500;
+    color: var(--muted); border: 1px solid transparent;
+    background: transparent; transition: all 0.15s; white-space: nowrap;
+  }
+  .city-btn.active, .city-btn:hover {
+    color: var(--accent); background: rgba(64,180,255,0.08);
+    border-color: rgba(64,180,255,0.25);
+  }
+
+  /* MAIN GRID */
+  .dashboard {
+    display: grid;
+    grid-template-columns: 280px 1fr 260px;
+    grid-template-rows: auto auto auto;
+    gap: 12px;
+    padding: 12px 24px;
+    min-height: calc(100vh - 110px);
+  }
+  @media(max-width: 1100px) { .dashboard { grid-template-columns: 1fr 1fr; } }
+  @media(max-width: 700px) { .dashboard { grid-template-columns: 1fr; } }
+
+  /* CARD */
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px;
+    position: relative; overflow: hidden;
+  }
+  .card::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: 0.3;
+  }
+  .card-label {
+    font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.1em;
+    color: var(--muted); margin-bottom: 10px;
+  }
+  .card-value { font-family: var(--display); font-size: 2.4rem; font-weight: 700; color: #fff; line-height: 1; }
+  .card-value.accent { color: var(--accent); }
+  .card-value.green { color: var(--green); }
+  .card-value.amber { color: var(--amber); }
+  .card-value.red { color: var(--red); }
+  .card-sub { font-size: 0.65rem; color: var(--muted); margin-top: 5px; }
+  .card-delta { font-size: 0.68rem; margin-top: 4px; }
+  .up { color: var(--red); }
+  .down { color: var(--green); }
+
+  /* WEATHER HERO CARD */
+  .hero-card {
+    grid-column: 1; grid-row: 1 / 3;
+    background: linear-gradient(160deg, #0b1e3a, #070d1a);
+    border: 1px solid rgba(64,180,255,0.2);
+    border-radius: 10px; padding: 20px;
+    display: flex; flex-direction: column;
+  }
+  .weather-icon { font-size: 4rem; margin: 10px 0; line-height: 1; }
+  .big-temp { font-family: var(--display); font-size: 5rem; font-weight: 700; color: #fff; line-height: 1; }
+  .big-temp sup { font-size: 2rem; vertical-align: top; margin-top: 10px; color: var(--accent); }
+  .condition-name { font-size: 0.9rem; color: var(--accent); margin: 8px 0; }
+  .feels-like { font-size: 0.7rem; color: var(--muted); }
+  .divider { height: 1px; background: var(--border); margin: 16px 0; }
+  .metric-row { display: flex; justify-content: space-between; margin: 6px 0; }
+  .metric-row span { font-size: 0.68rem; }
+  .metric-row .val { color: var(--text); }
+  .metric-row .lbl { color: var(--muted); }
+
+  /* CHART CARDS */
+  .chart-card-main { grid-column: 2; grid-row: 1; }
+  .chart-card-precip { grid-column: 2; grid-row: 2; }
+  .right-col { grid-column: 3; grid-row: 1 / 4; display: flex; flex-direction: column; gap: 12px; }
+  .bottom-row { grid-column: 1 / 3; grid-row: 3; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+
+  canvas { max-height: 220px; }
+
+  /* STATION TABLE */
+  .station-list { display: flex; flex-direction: column; gap: 0; }
+  .station-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid var(--border);
+  }
+  .station-row:last-child { border-bottom: none; }
+  .station-rank { font-size: 0.6rem; color: var(--muted); min-width: 18px; }
+  .station-name { flex: 1; font-size: 0.72rem; }
+  .station-temp { font-size: 0.72rem; font-weight: 500; }
+  .station-bar-wrap { width: 60px; height: 4px; background: rgba(255,255,255,0.06); border-radius: 2px; }
+  .station-bar { height: 4px; border-radius: 2px; background: var(--accent); }
+
+  /* WIND COMPASS */
+  .compass-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .compass {
+    width: 110px; height: 110px; border-radius: 50%;
+    border: 2px solid var(--border);
+    position: relative; background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .compass-labels { position: absolute; inset: 0; }
+  .compass-label {
+    position: absolute; font-size: 0.55rem; color: var(--muted); font-weight: 600;
+  }
+  .compass-label.n { top: 6px; left: 50%; transform: translateX(-50%); color: var(--accent); }
+  .compass-label.s { bottom: 6px; left: 50%; transform: translateX(-50%); }
+  .compass-label.e { right: 6px; top: 50%; transform: translateY(-50%); }
+  .compass-label.w { left: 6px; top: 50%; transform: translateY(-50%); }
+  .compass-needle {
+    width: 2px; height: 45px;
+    background: linear-gradient(to bottom, var(--accent) 50%, var(--red) 50%);
+    border-radius: 2px;
+    transform-origin: bottom center;
+    position: absolute;
+    bottom: 50%; left: 50%; margin-left: -1px;
+    transition: transform 1s cubic-bezier(0.34,1.56,0.64,1);
+  }
+  .compass-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); position: absolute; }
+
+  /* ALERT BOX */
+  .alert-item {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 8px; border-radius: 6px; margin-bottom: 6px;
+    font-size: 0.68rem; line-height: 1.5;
+  }
+  .alert-item.warn { background: rgba(245,158,11,0.08); border-left: 2px solid var(--amber); }
+  .alert-item.info { background: rgba(64,180,255,0.06); border-left: 2px solid var(--accent); }
+  .alert-item.crit { background: rgba(244,63,94,0.08); border-left: 2px solid var(--red); }
+  .alert-icon { font-size: 0.9rem; flex-shrink: 0; }
+
+  /* MINI STAT */
+  .mini-stat { text-align: center; padding: 4px 0; }
+  .mini-label { font-size: 0.6rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
+  .mini-value { font-family: var(--display); font-size: 1.5rem; font-weight: 600; }
+
+  /* AQI GAUGE */
+  .gauge-wrap { position: relative; width: 120px; height: 70px; margin: 0 auto; overflow: hidden; }
+  .gauge-bg { width: 120px; height: 60px; border-radius: 60px 60px 0 0; overflow: hidden; position: relative; }
+  .gauge-fill {
+    width: 100%; height: 100%;
+    background: conic-gradient(
+      var(--green) 0deg 60deg,
+      var(--amber) 60deg 120deg,
+      var(--red) 120deg 180deg,
+      transparent 180deg 360deg
+    );
+    border-radius: 60px 60px 0 0;
+  }
+  .gauge-mask {
+    position: absolute; bottom: 0; left: 10px; right: 10px; height: 50px;
+    background: var(--card); border-radius: 50px 50px 0 0;
+  }
+  .gauge-needle-wrap { position: absolute; bottom: 0; left: 50%; transform-origin: bottom; transform: rotate(-60deg); transition: transform 1s ease; }
+  .gauge-needle { width: 2px; height: 46px; background: var(--text); border-radius: 2px; transform-origin: bottom; margin-left: -1px; }
+
+  /* HEATMAP */
+  .heatmap { display: grid; grid-template-columns: repeat(12,1fr); gap: 3px; margin-top: 6px; }
+  .hm-cell {
+    aspect-ratio: 1; border-radius: 2px; cursor: pointer;
+    transition: transform 0.15s;
+    position: relative;
+  }
+  .hm-cell:hover { transform: scale(1.3); z-index: 1; }
+  .hm-months { display: grid; grid-template-columns: repeat(12,1fr); gap: 3px; margin-bottom: 4px; }
+  .hm-month { font-size: 0.55rem; color: var(--muted); text-align: center; }
+
+  /* FORECAST */
+  .forecast-row { display: grid; grid-template-columns: repeat(7,1fr); gap: 4px; }
+  .forecast-day {
+    text-align: center; padding: 8px 4px; border-radius: 6px;
+    border: 1px solid var(--border); background: rgba(64,180,255,0.04);
+    transition: all 0.15s;
+  }
+  .forecast-day:hover { border-color: var(--accent); background: rgba(64,180,255,0.1); }
+  .fc-day { font-size: 0.58rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px; }
+  .fc-icon { font-size: 1.2rem; margin: 2px 0; }
+  .fc-hi { font-size: 0.72rem; font-weight: 600; color: var(--amber); }
+  .fc-lo { font-size: 0.65rem; color: var(--muted); }
+  .fc-rain { font-size: 0.6rem; color: var(--accent); }
+
+  select {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 4px 8px; border-radius: 4px; font-family: var(--mono); font-size: 0.7rem;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Weather<em>Core</em> <span style="font-size:0.75rem;color:var(--muted);font-family:var(--mono);font-weight:400">Analytics Dashboard</span></div>
+  <div class="header-right">
+    <div class="live-badge"><div class="live-dot"></div>Live Stream</div>
+    <div class="last-update">Updated <span id="clock">--:--:--</span></div>
+  </div>
+</header>
+
+<div class="city-bar">
+  <button class="city-btn active" onclick="setCity(this,0)">🌏 Mumbai</button>
+  <button class="city-btn" onclick="setCity(this,1)">🗼 Tokyo</button>
+  <button class="city-btn" onclick="setCity(this,2)">🗽 New York</button>
+  <button class="city-btn" onclick="setCity(this,3)">🏰 London</button>
+  <button class="city-btn" onclick="setCity(this,4)">🏜️ Dubai</button>
+  <button class="city-btn" onclick="setCity(this,5)">🦁 Nairobi</button>
+  <button class="city-btn" onclick="setCity(this,6)">🦘 Sydney</button>
+</div>
+
+<div class="dashboard">
+
+  <!-- HERO WEATHER CARD -->
+  <div class="hero-card" id="hero-card">
+    <div class="card-label" id="city-name">Mumbai, IN</div>
+    <div class="weather-icon" id="weather-icon">⛅</div>
+    <div class="big-temp" id="big-temp">31<sup>°C</sup></div>
+    <div class="condition-name" id="condition">Partly Cloudy</div>
+    <div class="feels-like" id="feels-like">Feels like 35°C · Humid</div>
+    <div class="divider"></div>
+    <div class="metric-row"><span class="lbl">Humidity</span><span class="val" id="m-humidity">78%</span></div>
+    <div class="metric-row"><span class="lbl">Pressure</span><span class="val" id="m-pressure">1008 hPa</span></div>
+    <div class="metric-row"><span class="lbl">Visibility</span><span class="val" id="m-vis">6 km</span></div>
+    <div class="metric-row"><span class="lbl">UV Index</span><span class="val" id="m-uv">8 — High</span></div>
+    <div class="metric-row"><span class="lbl">Dew Point</span><span class="val" id="m-dew">26°C</span></div>
+    <div class="metric-row"><span class="lbl">Wind</span><span class="val" id="m-wind">22 km/h SW</span></div>
+    <div class="divider"></div>
+    <div style="margin-top:4px">
+      <div class="card-label">7-Day Forecast</div>
+      <div class="forecast-row" id="forecast-row"></div>
+    </div>
+  </div>
+
+  <!-- TEMPERATURE TREND CHART -->
+  <div class="card chart-card-main">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <div class="card-label">Temperature Trend — Last 30 Days (°C)</div>
+      <select onchange="updateRange(this.value)">
+        <option value="30">30 days</option>
+        <option value="14">14 days</option>
+        <option value="7">7 days</option>
+      </select>
+    </div>
+    <canvas id="tempChart"></canvas>
+  </div>
+
+  <!-- PRECIPITATION + HUMIDITY -->
+  <div class="card chart-card-precip">
+    <div class="card-label" style="margin-bottom:12px">Precipitation (mm) vs Humidity (%) — Monthly</div>
+    <canvas id="precipChart"></canvas>
+  </div>
+
+  <!-- RIGHT COLUMN -->
+  <div class="right-col">
+    <!-- Wind Compass -->
+    <div class="card" style="text-align:center">
+      <div class="card-label">Wind Direction & Speed</div>
+      <div class="compass-wrap">
+        <div class="compass">
+          <div class="compass-labels">
+            <span class="compass-label n">N</span>
+            <span class="compass-label s">S</span>
+            <span class="compass-label e">E</span>
+            <span class="compass-label w">W</span>
+          </div>
+          <div class="compass-needle" id="compass-needle"></div>
+          <div class="compass-dot"></div>
+        </div>
+        <div style="font-size:0.7rem;color:var(--muted)">SW · <span style="color:var(--text)" id="wind-speed-val">22 km/h</span></div>
+      </div>
+    </div>
+
+    <!-- Alerts -->
+    <div class="card">
+      <div class="card-label">Active Alerts</div>
+      <div id="alerts-container">
+        <div class="alert-item warn"><span class="alert-icon">⚠️</span><div><strong>Heat Advisory</strong><br>Feels like 35°C · Limit outdoor activity 11AM–4PM</div></div>
+        <div class="alert-item info"><span class="alert-icon">💧</span><div><strong>High Humidity</strong><br>78% relative humidity · Poor comfort conditions</div></div>
+        <div class="alert-item crit"><span class="alert-icon">🌧️</span><div><strong>Rain Forecast</strong><br>Heavy rain expected Fri–Sat · 45mm projected</div></div>
+      </div>
+    </div>
+
+    <!-- Top Hot Stations -->
+    <div class="card">
+      <div class="card-label">Hottest Stations Today</div>
+      <div class="station-list" id="station-list"></div>
+    </div>
+
+    <!-- AQI -->
+    <div class="card">
+      <div class="card-label" style="text-align:center">Air Quality Index</div>
+      <div class="gauge-wrap">
+        <div class="gauge-bg"><div class="gauge-fill"></div><div class="gauge-mask"></div></div>
+        <div class="gauge-needle-wrap" id="gauge-needle"><div class="gauge-needle"></div></div>
+      </div>
+      <div style="text-align:center;margin-top:6px">
+        <div class="mini-value" id="aqi-val" style="color:var(--amber)">142</div>
+        <div class="mini-label">Unhealthy for Sensitive Groups</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BOTTOM ROW -->
+  <div class="bottom-row" style="grid-column:1/3;grid-row:3">
+
+    <!-- Monthly heatmap -->
+    <div class="card" style="grid-column:1/3">
+      <div class="card-label">Annual Temperature Heatmap (Monthly Avg °C)</div>
+      <div class="hm-months" id="hm-months"></div>
+      <div class="heatmap" id="heatmap"></div>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+        <div style="font-size:0.6rem;color:var(--muted)">Cool</div>
+        <div style="display:flex;gap:2px">
+          <div style="width:16px;height:10px;border-radius:2px;background:#1a3a5c"></div>
+          <div style="width:16px;height:10px;border-radius:2px;background:#1a5e7a"></div>
+          <div style="width:16px;height:10px;border-radius:2px;background:#1e8c7e"></div>
+          <div style="width:16px;height:10px;border-radius:2px;background:#2db877"></div>
+          <div style="width:16px;height:10px;border-radius:2px;background:#7ac94e"></div>
+          <div style="width:16px;height:10px;border-radius:2px;background:#e8c12e"></div>
+          <div style="width:16px;height:10px;border-radius:2px;background:#f07020"></div>
+          <div style="width:16px;height:10px;border-radius:2px;background:#d43010"></div>
+        </div>
+        <div style="font-size:0.6rem;color:var(--muted)">Hot</div>
+      </div>
+    </div>
+
+    <!-- Wind Speed Chart -->
+    <div class="card">
+      <div class="card-label" style="margin-bottom:12px">Wind Speed Distribution (km/h)</div>
+      <canvas id="windChart" style="max-height:160px"></canvas>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ─── DATA ───────────────────────────────────────────────────────────────────
+const cities = [
+  { name:'Mumbai, IN', icon:'⛅', temp:31, feels:35, condition:'Partly Cloudy',
+    humidity:78, pressure:1008, vis:6, uv:'8 — High', dew:26, wind:'22 km/h SW', windDeg:225, aqi:142,
+    forecast:[{d:'Mon',i:'🌤️',h:32,l:26,r:'20%'},{d:'Tue',i:'⛅',h:30,l:25,r:'30%'},{d:'Wed',i:'🌧️',h:27,l:24,r:'80%'},{d:'Thu',i:'🌧️',h:26,l:23,r:'90%'},{d:'Fri',i:'🌦️',h:28,l:24,r:'60%'},{d:'Sat',i:'⛅',h:30,l:25,r:'25%'},{d:'Sun',i:'☀️',h:33,l:27,r:'10%'}],
+    tempSeries: [29,30,31,28,29,32,33,31,30,29,31,32,30,28,29,31,33,34,32,30,29,28,30,31,32,31,30,29,31,32],
+    precipSeries:[12,8,15,45,120,280,310,290,180,40,8,5],
+    humiditySeries:[65,67,70,72,80,88,90,89,85,75,68,63]},
+  { name:'Tokyo, JP', icon:'🌤️', temp:18, feels:17, condition:'Mostly Clear',
+    humidity:55, pressure:1015, vis:15, uv:'4 — Moderate', dew:9, wind:'14 km/h NE', windDeg:45, aqi:62,
+    forecast:[{d:'Mon',i:'☀️',h:20,l:13,r:'5%'},{d:'Tue',i:'🌤️',h:21,l:14,r:'10%'},{d:'Wed',i:'⛅',h:18,l:12,r:'25%'},{d:'Thu',i:'🌧️',h:16,l:11,r:'75%'},{d:'Fri',i:'🌦️',h:17,l:12,r:'45%'},{d:'Sat',i:'🌤️',h:20,l:13,r:'15%'},{d:'Sun',i:'☀️',h:22,l:15,r:'5%'}],
+    tempSeries:[10,11,12,14,16,18,17,19,18,17,16,18,19,20,18,17,16,17,19,20,18,17,18,19,17,16,18,19,20,18],
+    precipSeries:[48,60,114,128,138,165,153,168,210,183,95,51],
+    humiditySeries:[52,54,57,60,63,68,72,70,65,58,53,50]},
+  { name:'New York, US', icon:'🌦️', temp:14, feels:12, condition:'Light Rain',
+    humidity:72, pressure:1003, vis:8, uv:'2 — Low', dew:9, wind:'30 km/h W', windDeg:270, aqi:88,
+    forecast:[{d:'Mon',i:'🌧️',h:13,l:8,r:'85%'},{d:'Tue',i:'⛅',h:16,l:9,r:'30%'},{d:'Wed',i:'☀️',h:19,l:11,r:'10%'},{d:'Thu',i:'☀️',h:21,l:13,r:'5%'},{d:'Fri',i:'🌤️',h:18,l:11,r:'20%'},{d:'Sat',i:'🌦️',h:15,l:9,r:'55%'},{d:'Sun',i:'⛅',h:16,l:10,r:'30%'}],
+    tempSeries:[12,11,10,12,14,13,14,15,13,12,14,16,15,13,12,14,15,13,12,13,15,14,13,14,15,13,12,14,15,14],
+    precipSeries:[84,78,100,115,102,87,103,95,86,84,90,97],
+    humiditySeries:[62,62,60,57,60,63,65,64,62,62,65,67]},
+  { name:'London, UK', icon:'🌧️', temp:11, feels:9, condition:'Overcast Rain',
+    humidity:85, pressure:998, vis:4, uv:'1 — Low', dew:9, wind:'35 km/h SW', windDeg:215, aqi:45,
+    forecast:[{d:'Mon',i:'🌧️',h:10,l:6,r:'90%'},{d:'Tue',i:'🌧️',h:9,l:5,r:'80%'},{d:'Wed',i:'⛅',h:12,l:7,r:'40%'},{d:'Thu',i:'🌤️',h:14,l:8,r:'20%'},{d:'Fri',i:'☀️',h:15,l:9,r:'10%'},{d:'Sat',i:'⛅',h:13,l:8,r:'35%'},{d:'Sun',i:'🌦️',h:11,l:7,r:'65%'}],
+    tempSeries:[8,9,10,9,10,11,12,10,9,11,12,11,10,9,10,11,10,9,8,10,11,12,11,10,9,10,11,10,11,11],
+    precipSeries:[55,40,42,47,51,56,44,49,52,63,62,56],
+    humiditySeries:[78,75,72,68,66,65,66,67,68,74,78,80]},
+  { name:'Dubai, AE', icon:'☀️', temp:38, feels:42, condition:'Sunny & Hot',
+    humidity:42, pressure:1005, vis:18, uv:'11 — Extreme', dew:22, wind:'18 km/h NW', windDeg:315, aqi:55,
+    forecast:[{d:'Mon',i:'☀️',h:39,l:28,r:'0%'},{d:'Tue',i:'☀️',h:40,l:29,r:'0%'},{d:'Wed',i:'☀️',h:41,l:30,r:'0%'},{d:'Thu',i:'🌤️',h:39,l:28,r:'5%'},{d:'Fri',i:'☀️',h:40,l:29,r:'0%'},{d:'Sat',i:'☀️',h:42,l:31,r:'0%'},{d:'Sun',i:'☀️',h:41,l:30,r:'0%'}],
+    tempSeries:[36,37,38,38,39,40,38,39,40,41,38,37,38,39,40,38,37,39,40,41,38,39,40,38,37,38,39,40,39,38],
+    precipSeries:[10,18,20,5,1,0,0,0,0,2,7,12],
+    humiditySeries:[60,58,50,40,38,35,32,35,50,60,62,65]},
+  { name:'Nairobi, KE', icon:'⛅', temp:22, feels:22, condition:'Partly Cloudy',
+    humidity:68, pressure:1020, vis:12, uv:'6 — High', dew:15, wind:'12 km/h E', windDeg:90, aqi:38,
+    forecast:[{d:'Mon',i:'⛅',h:23,l:14,r:'30%'},{d:'Tue',i:'🌦️',h:21,l:13,r:'55%'},{d:'Wed',i:'🌧️',h:20,l:13,r:'80%'},{d:'Thu',i:'🌦️',h:22,l:14,r:'45%'},{d:'Fri',i:'⛅',h:23,l:15,r:'25%'},{d:'Sat',i:'☀️',h:25,l:15,r:'10%'},{d:'Sun',i:'☀️',h:26,l:16,r:'5%'}],
+    tempSeries:[22,21,22,23,22,21,20,21,22,23,22,21,22,23,22,21,22,23,24,23,22,21,22,23,24,23,22,21,22,23],
+    precipSeries:[45,38,60,160,140,22,15,22,35,55,95,75],
+    humiditySeries:[65,63,65,72,74,68,60,58,60,65,72,70]},
+  { name:'Sydney, AU', icon:'🌤️', temp:24, feels:25, condition:'Mostly Sunny',
+    humidity:58, pressure:1018, vis:20, uv:'7 — High', dew:15, wind:'20 km/h SE', windDeg:135, aqi:28,
+    forecast:[{d:'Mon',i:'☀️',h:26,l:17,r:'5%'},{d:'Tue',i:'☀️',h:27,l:18,r:'5%'},{d:'Wed',i:'🌤️',h:25,l:17,r:'15%'},{d:'Thu',i:'⛅',h:23,l:16,r:'30%'},{d:'Fri',i:'🌦️',h:21,l:15,r:'60%'},{d:'Sat',i:'⛅',h:23,l:16,r:'25%'},{d:'Sun',i:'☀️',h:25,l:17,r:'10%'}],
+    tempSeries:[22,23,24,25,24,23,24,25,26,25,24,23,24,25,23,22,23,24,25,24,23,22,23,24,25,24,23,24,25,24],
+    precipSeries:[95,110,120,130,120,130,95,75,65,80,80,85],
+    humiditySeries:[62,65,65,65,65,65,62,58,56,58,58,60]}
+];
+
+const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let currentCity = 0;
+let tempChart, precipChart, windChart;
+
+// ─── CHARTS ─────────────────────────────────────────────────────────────────
+function buildCharts() {
+  const cityData = cities[currentCity];
+
+  // Temperature trend
+  const labels30 = Array.from({length:30},(_,i)=>{ const d=new Date(); d.setDate(d.getDate()-29+i); return `${d.getDate()}/${d.getMonth()+1}`; });
+  tempChart = new Chart(document.getElementById('tempChart'), {
+    type: 'line',
+    data: {
+      labels: labels30,
+      datasets: [{
+        label: 'Temperature (°C)',
+        data: cityData.tempSeries,
+        borderColor: '#f59e0b',
+        backgroundColor: 'rgba(245,158,11,0.08)',
+        borderWidth: 2, pointRadius: 2, pointHoverRadius: 5,
+        tension: 0.4, fill: true
+      },{
+        label: 'Rolling Avg',
+        data: cityData.tempSeries.map((_,i,a) => i<6 ? null : a.slice(i-6,i+1).reduce((s,v)=>s+v,0)/7),
+        borderColor: 'rgba(64,180,255,0.6)',
+        borderDash: [4,3], borderWidth: 1.5, pointRadius: 0, tension: 0.4, fill: false
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: { legend: { labels: { color: '#4e6380', font: { family: 'DM Mono', size: 10 } } } },
+      scales: {
+        x: { ticks: { color: '#4e6380', font: { size: 9 }, maxTicksLimit: 10 }, grid: { color: 'rgba(255,255,255,0.04)' } },
+        y: { ticks: { color: '#4e6380', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.04)' } }
+      }
+    }
+  });
+
+  // Precipitation + humidity
+  precipChart = new Chart(document.getElementById('precipChart'), {
+    type: 'bar',
+    data: {
+      labels: months,
+      datasets: [{
+        label: 'Precipitation (mm)',
+        data: cityData.precipSeries,
+        backgroundColor: 'rgba(64,180,255,0.4)',
+        borderColor: 'rgba(64,180,255,0.8)',
+        borderWidth: 1, yAxisID: 'y'
+      },{
+        label: 'Humidity (%)',
+        data: cityData.humiditySeries,
+        type: 'line',
+        borderColor: '#a78bfa',
+        backgroundColor: 'rgba(167,139,250,0.1)',
+        borderWidth: 2, pointRadius: 3, tension: 0.4, fill: true, yAxisID: 'y1'
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: { legend: { labels: { color: '#4e6380', font: { family: 'DM Mono', size: 10 } } } },
+      scales: {
+        x: { ticks: { color: '#4e6380', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.04)' } },
+        y: { ticks: { color: '#4e6380', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.04)' }, position: 'left' },
+        y1: { ticks: { color: '#a78bfa', font: { size: 9 } }, grid: { display: false }, position: 'right', min: 0, max: 100 }
+      }
+    }
+  });
+
+  // Wind speed distribution
+  const windLabels = ['0-5','6-10','11-15','16-20','21-25','26-30','31+'];
+  windChart = new Chart(document.getElementById('windChart'), {
+    type: 'bar',
+    data: {
+      labels: windLabels,
+      datasets: [{
+        label: 'Days',
+        data: [8, 45, 95, 80, 50, 25, 12],
+        backgroundColor: windLabels.map((_,i) => `hsla(${200 - i*15},80%,${60-i*4}%,0.7)`),
+        borderRadius: 3
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#4e6380', font: { size: 9 } }, grid: { display: false } },
+        y: { ticks: { color: '#4e6380', font: { size: 9 } }, grid: { color: 'rgba(255,255,255,0.04)' } }
+      }
+    }
+  });
+}
+
+function updateCharts() {
+  const d = cities[currentCity];
+  tempChart.data.datasets[0].data = d.tempSeries;
+  tempChart.data.datasets[1].data = d.tempSeries.map((_,i,a) => i<6 ? null : a.slice(i-6,i+1).reduce((s,v)=>s+v,0)/7);
+  tempChart.update();
+  precipChart.data.datasets[0].data = d.precipSeries;
+  precipChart.data.datasets[1].data = d.humiditySeries;
+  precipChart.update();
+}
+
+// ─── HEATMAP ─────────────────────────────────────────────────────────────────
+function buildHeatmap() {
+  const temps = cities[currentCity].humiditySeries.map((h,i) => cities[currentCity].tempSeries[i*2] || 20);
+  const allT = cities.map(c=>c.tempSeries).flat();
+  const mn = Math.min(...allT), mx = Math.max(...allT);
+  const hmEl = document.getElementById('heatmap');
+  const monthsEl = document.getElementById('hm-months');
+  monthsEl.innerHTML = months.map(m=>`<div class="hm-month">${m}</div>`).join('');
+  hmEl.innerHTML = '';
+  months.forEach((m,i) => {
+    // Create 1 cell per month (simplified)
+    const t = cities[currentCity].tempSeries[i*2] || 20;
+    const pct = (t - mn) / (mx - mn);
+    const h = Math.round(220 - pct * 180);
+    const l = Math.round(25 + pct * 30);
+    const cell = document.createElement('div');
+    cell.className = 'hm-cell';
+    cell.style.background = `hsl(${h},70%,${l}%)`;
+    cell.title = `${m}: ${t.toFixed(1)}°C`;
+    hmEl.appendChild(cell);
+  });
+}
+
+// ─── STATIONS ─────────────────────────────────────────────────────────────────
+const stations = [
+  {name:'Ahmedabad', temp:42},{name:'Rajkot',temp:41},{name:'Nagpur',temp:40},
+  {name:'Hyderabad',temp:38},{name:'Chennai',temp:37},{name:'Kolkata',temp:35}
+];
+function buildStations() {
+  const el = document.getElementById('station-list');
+  const baseOffset = cities[currentCity].temp - 31;
+  el.innerHTML = stations.map((s,i) => {
+    const t = s.temp + baseOffset + (Math.random()*2-1)|0;
+    const pct = ((t-30)/(45-30)*100).toFixed(0);
+    const color = t>40 ? 'var(--red)' : t>35 ? 'var(--amber)' : 'var(--green)';
+    return `<div class="station-row">
+      <span class="station-rank">${i+1}</span>
+      <span class="station-name">${s.name}</span>
+      <span class="station-temp" style="color:${color}">${t}°C</span>
+      <div class="station-bar-wrap"><div class="station-bar" style="width:${pct}%;background:${color}"></div></div>
+    </div>`;
+  }).join('');
+}
+
+// ─── UI UPDATES ──────────────────────────────────────────────────────────────
+function updateHero() {
+  const d = cities[currentCity];
+  document.getElementById('city-name').textContent = d.name;
+  document.getElementById('weather-icon').textContent = d.icon;
+  document.getElementById('big-temp').innerHTML = `${d.temp}<sup>°C</sup>`;
+  document.getElementById('condition').textContent = d.condition;
+  document.getElementById('feels-like').textContent = `Feels like ${d.feels}°C`;
+  document.getElementById('m-humidity').textContent = `${d.humidity}%`;
+  document.getElementById('m-pressure').textContent = `${d.pressure} hPa`;
+  document.getElementById('m-vis').textContent = `${d.vis} km`;
+  document.getElementById('m-uv').textContent = d.uv;
+  document.getElementById('m-dew').textContent = `${d.dew}°C`;
+  document.getElementById('m-wind').textContent = d.wind;
+  document.getElementById('wind-speed-val').textContent = d.wind;
+  document.getElementById('aqi-val').textContent = d.aqi;
+
+  // Compass
+  document.getElementById('compass-needle').style.transform = `rotate(${d.windDeg}deg)`;
+
+  // Gauge
+  const aqiPct = Math.min(d.aqi / 300, 1);
+  const deg = -90 + aqiPct * 180;
+  document.getElementById('gauge-needle').style.transform = `rotate(${deg}deg)`;
+  const aqiEl = document.getElementById('aqi-val');
+  aqiEl.style.color = d.aqi < 50 ? 'var(--green)' : d.aqi < 100 ? 'var(--amber)' : 'var(--red)';
+
+  // Forecast
+  document.getElementById('forecast-row').innerHTML = d.forecast.map(f =>
+    `<div class="forecast-day">
+      <div class="fc-day">${f.d}</div>
+      <div class="fc-icon">${f.i}</div>
+      <div class="fc-hi">${f.h}°</div>
+      <div class="fc-lo">${f.l}°</div>
+      <div class="fc-rain">💧${f.r}</div>
+    </div>`).join('');
+}
+
+function setCity(btn, idx) {
+  document.querySelectorAll('.city-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  currentCity = idx;
+  updateHero();
+  updateCharts();
+  buildHeatmap();
+  buildStations();
+}
+
+function updateRange(days) {
+  const d = cities[currentCity];
+  const n = parseInt(days);
+  const slice = d.tempSeries.slice(-n);
+  const labels = Array.from({length:n},(_,i)=>{ const dt=new Date(); dt.setDate(dt.getDate()-n+1+i); return `${dt.getDate()}/${dt.getMonth()+1}`; });
+  tempChart.data.labels = labels;
+  tempChart.data.datasets[0].data = slice;
+  tempChart.data.datasets[1].data = slice.map((_,i,a)=>i<6?null:a.slice(Math.max(0,i-6),i+1).reduce((s,v)=>s+v,0)/Math.min(i+1,7));
+  tempChart.update();
+}
+
+// ─── CLOCK ───────────────────────────────────────────────────────────────────
+function tick() {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString();
+}
+setInterval(tick, 1000); tick();
+
+// ─── INIT ────────────────────────────────────────────────────────────────────
+window.addEventListener('load', () => {
+  updateHero();
+  buildCharts();
+  buildHeatmap();
+  buildStations();
+});
+</script>
+</body>
+</html>
